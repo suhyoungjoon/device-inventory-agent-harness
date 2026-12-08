@@ -82,11 +82,17 @@ azure:
   cache_multipliers: {write: 1.0, read: 0.5}       # cache_read가 없는 모델에만 쓴다 (OpenAI는 캐시 쓰기 요금이 없다)
 
 # 임베딩 (M15-C, 검색 도구의 벡터 검색). Anthropic에는 임베딩이 없어 제공사를 따로 정한다.
-#   provider: auto(LLM 제공사가 azure_openai면 azure_openai, 아니면 none) | azure_openai | none
+#   provider: auto(LLM 제공사가 azure_openai면 azure_openai, 아니면 none) | azure_openai | local | none
 #   none이면 검색은 키워드(BM25)만 쓴다. 환경변수 EMBEDDING_PROVIDER, EMBEDDING_MODEL이 우선
 #   azure_openai는 위 azure 섹션의 endpoint·api_version·키를 그대로 쓴다. deployment가 비어 있으면 모델 이름
+#   local은 sentence-transformers로 이 컴퓨터에서 돌린다 (키·네트워크 없음, 설치: pip install -e ".[embeddings]").
+#     모델 이름은 local_model에서 읽는다. 가중치는 처음 한 번만 내려받는다 (~/.cache/huggingface).
+#     BAAI/bge-m3: 다국어(한국어 포함), 접두어 불필요, 내려받기 약 2.2GB
+#     가볍게 쓰려면 jhgan/ko-sroberta-multitask(한국어 전용, 약 440MB)
+#   auto는 LLM 제공사가 azure가 아니면 sentence-transformers가 깔려 있을 때만 local을 고른다 (없으면 none)
 embedding:
   provider: auto
-  model: text-embedding-3-small
+  model: text-embedding-3-small    # azure_openai일 때
+  local_model: BAAI/bge-m3         # local일 때
   deployment: null
   batch_size: 64

@@ -36,3 +36,15 @@ class FakeEmbeddingsApi:
         self.requests.append({"model": model, "input": input})
         vecs = self.embedder.embed(input)
         return {"data": [{"index": i, "embedding": v} for i, v in reversed(list(enumerate(vecs)))]}
+
+
+class FakeSentenceTransformer:
+    """sentence_transformers.SentenceTransformer의 encode 모양 (LocalEmbedder 테스트용)."""
+
+    def __init__(self, embedder: FakeEmbedder | None = None):
+        self.embedder = embedder or FakeEmbedder()
+        self.calls: list[dict] = []
+
+    def encode(self, texts: list[str], batch_size: int = 32, normalize_embeddings: bool = False):
+        self.calls.append({"texts": list(texts), "batch_size": batch_size, "normalize": normalize_embeddings})
+        return self.embedder.embed(texts)

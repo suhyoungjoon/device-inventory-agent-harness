@@ -9,7 +9,7 @@ from core.llm.embeddings import AzureEmbedder, load_embedding_config, make_embed
 from core.retrieval import Chunk, Index, citation_errors, load_knowledge, parse_markdown, retrieval_meta, search_tool
 from core.retrieval.records import case_chunk, opinion_chunk
 from domains.dispatch.pack import DispatchPack
-from tests.fake_embedding import FakeEmbeddingsApi, FakeEmbedder
+from tests.fake_embedding import FakeEmbeddingsApi, FakeEmbedder, FakeSentenceTransformer
 
 KNOWLEDGE = Path(DispatchPack.params_path(None)).parent / "knowledge"
 CHUNKS = [
@@ -121,9 +121,8 @@ def test_embedding_config_and_azure_embedder(monkeypatch):
     monkeypatch.delenv("EMBEDDING_PROVIDER", raising=False)
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
     cfg = load_embedding_config()
-    assert cfg["model"] == "text-embedding-3-small"
-    if cfg["provider"] == "none":
-        assert make_embedder(cfg) is None                            # 키워드 검색만
+    if cfg["provider"] == "none":                                    # 로컬 모델이 없으면 키워드 검색만
+        assert make_embedder(cfg) is None
     monkeypatch.setenv("LLM_PROVIDER", "azure_openai")
     cfg = load_embedding_config()
     assert cfg["provider"] == "azure_openai"                        # auto: LLM 제공사를 따른다
@@ -139,3 +138,23 @@ def test_embedding_config_and_azure_embedder(monkeypatch):
     monkeypatch.setenv("EMBEDDING_PROVIDER", "bogus")
     with pytest.raises(ValueError):
         load_embedding_config()
+
+
+def test_local_embedder(monkeypatch):
+    """로컬 임베딩: 모델 이름은 local_model에서 읽고, 가중치 없이 encode 모양만 맞으면 된다."""
+    from core.llm.embeddings import DEFAULT_LOCAL_MODEL, LocalEmbedder
+
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "local")
+    cfg = load_embedding_config()
+    assert cfg["provider"] == "local" and cfg["model"] == DEFAULT_LOCAL_MODEL   # azure용 model 이름이 아니다
+
+    api = FakeSentenceTransformer()
+    emb = make_embedder({**cfg, "batch_size": 8}, api=api)
+    assert isinstance(emb, LocalEmbedder) and emb.model == DEFAULT_LOCAL_MODEL
+    vecs = emb.embed(["가", "나"])
+    assert len(vecs) == 2 and all(isinstance(x, float) for x in vecs[0])
+    assert api.calls == [{"texts": ["가", "나"], "batch_size": 8, "normalize": True}]
+
+    monkeypatch.setenv("EMBEDDING_MODEL", "jhgan/ko-sroberta-multitask")        # 환경변수가 우선
+    assert load_embedding_config()["model"] == "jhgan/ko-sroberta-multitask"

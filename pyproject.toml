@@ -27,6 +27,9 @@ azure = [               # 이전 설치 명령 호환용 (openai는 이제 기�
 anthropic = [           # 제공사 anthropic을 쓸 때 (LLM_PROVIDER=anthropic)
     "anthropic>=1.0",
 ]
+embeddings = [          # 로컬 임베딩 (EMBEDDING_PROVIDER=local). Anthropic에는 임베딩 API가 없다
+    "sentence-transformers>=3.0",
+]
 workflow = [            # Agent workflow (LangGraph) 화면, M9
     "langgraph>=1.0",
     "httpx>=0.27",
