@@ -1,6 +1,7 @@
 # LLM 설정. 모델 교체는 이 파일만 바꾼다 (코드는 core/llm/ 안에서만 호출).
 # 실험할 때만 바꾸려면 환경변수 LLM_MODEL, LLM_THINKING, LLM_EFFORT로 덮어쓴다 (파일은 그대로).
-# 제공사: azure_openai(기본, 회사 게이트웨이. 맨 아래 azure 섹션의 값이 아래 값을 덮는다) | anthropic(아래 값).
+# 제공사: azure_openai(기본, 회사 게이트웨이. 맨 아래 azure 섹션의 값이 아래 값을 덮는다) | anthropic(아래 값)
+#       | local_openai(내가 띄운 OpenAI 호환 서버. 아래 local_llm 섹션).
 # 환경변수 LLM_PROVIDER(또는 .env)가 우선. anthropic은 선택 설치: pip install -e ".[anthropic]" (2026-10-18 회사 환경 기본값)
 provider: azure_openai
 model: claude-haiku-4-5      # 비용 절약용 (실제 API 실험, 2026-10). 이전: claude-sonnet-5
@@ -80,6 +81,29 @@ azure:
     gpt-5: {input: 1.25, output: 10.00, cache_read: 0.125}
     gpt-5.4: {input: 1.25, output: 10.00, cache_read: 0.125}   # 단가 미확인: gpt-5와 같다고 가정
   cache_multipliers: {write: 1.0, read: 0.5}       # cache_read가 없는 모델에만 쓴다 (OpenAI는 캐시 쓰기 요금이 없다)
+
+# 내가 띄운 OpenAI 호환 서버 (provider: local_openai). vLLM·Ollama·LM Studio·llama.cpp·SGLang이 모두 이 규격이다.
+# 요청 경로: {base_url}/chat/completions. 형식 변환은 azure와 같은 코드를 쓴다 (core/llm/local_openai.py).
+#   base_url: 끝에 /v1까지 적는다. 환경변수 LLM_BASE_URL이 우선 (다른 컴퓨터의 GPU 서버를 가리켜도 된다).
+#     vLLM 기본 포트도 8000이라 이 레포의 api.main과 겹친다. 한쪽 포트를 바꿔 띄운다.
+#     Ollama는 http://127.0.0.1:11434/v1, LM Studio는 http://127.0.0.1:1234/v1
+#   model: 서버에 올린 이름 그대로 (vLLM은 --served-model-name, Ollama는 qwen3:8b 같은 태그)
+#   도구 호출(function calling)을 서버에서 켜야 L2 이상을 쓸 수 있다.
+#     vLLM: --enable-auto-tool-choice --tool-call-parser hermes (모델에 맞는 parser를 쓴다)
+#     못 켜면 도구를 쓰지 않는 L0·L1만 돌아간다.
+#   free: 호출 요금이 없다는 뜻. 단가 표에 없는 모델도 비용 0으로 기록한다 (미확인이 아니다).
+#   thinking·effort는 보내지 않는다 (대부분의 로컬 모델이 거부한다). 받는 모델이면 models에 적는다.
+local_llm:
+  base_url: http://127.0.0.1:8000/v1
+  base_url_env: LLM_BASE_URL
+  api_key_envs: [LOCAL_LLM_API_KEY, OPENAI_API_KEY]   # 키를 검사하는 서버일 때만. 없으면 자리값을 보낸다
+  model: Qwen/Qwen3-8B                               # 서버에 올린 모델 이름으로 바꾼다
+  thinking: "off"
+  effort: null
+  max_tokens: 8192
+  free: true
+  roles: {}          # 역할별로 다른 모델을 올렸다면 여기에 (예: proposals: {model: Qwen/Qwen3-32B})
+  models: {}         # 모델별 옵션 (reasoning_effort 받는 모델만, max_tokens_param도 여기서 덮는다)
 
 # 임베딩 (M15-C, 검색 도구의 벡터 검색). Anthropic에는 임베딩이 없어 제공사를 따로 정한다.
 #   provider: auto(LLM 제공사가 azure_openai면 azure_openai, 아니면 none) | azure_openai | local | none

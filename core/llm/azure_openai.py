@@ -165,6 +165,9 @@ def azure_api_key(azure: dict) -> str:
 class AzureOpenAIClient:
     """Azure OpenAI 호환 게이트웨이 호출. AnthropicClient와 같은 create()와 LLMResponse를 쓴다."""
 
+    PROVIDER = "azure_openai"              # 캐시 키에 넣는 제공사 이름 (제공사끼리 캐시가 섞이지 않게)
+    MAX_TOKENS_PARAM = "max_completion_tokens"   # 출력 길이 파라미터 기본 이름 (모델 옵션이 덮는다)
+
     def __init__(self, config: dict | None = None, cache: ResponseCache | None = None, api: Any = None,
                  env_path: str | Path | None = None):
         """env_path: 키를 읽을 .env 경로. 없으면 패키지 위치의 .env."""
@@ -194,7 +197,7 @@ class AzureOpenAIClient:
         req: dict = {"model": self.deployment, "messages": to_openai_messages(system, messages)}
         if tools:
             req["tools"] = to_openai_tools(tools)
-        req[self.options.get("max_tokens_param", "max_completion_tokens")] = self.config["max_tokens"]
+        req[self.options.get("max_tokens_param", self.MAX_TOKENS_PARAM)] = self.config["max_tokens"]
         if effort := reasoning_effort(self.config.get("effort"), self.options):
             req["reasoning_effort"] = effort
         return req
@@ -202,7 +205,7 @@ class AzureOpenAIClient:
     def create(self, *, system: list[dict], messages: list[dict], tools: list[dict],
                salt: str = "") -> LLMResponse:
         request = self.request(system=system, messages=messages, tools=tools)
-        key = ResponseCache.key({"provider": "azure_openai", **request, "salt": salt}) if self.cache else None
+        key = ResponseCache.key({"provider": self.PROVIDER, **request, "salt": salt}) if self.cache else None
         if key and (hit := self.cache.get(key)):
             return hit
         raw = self.api.chat.completions.create(**request).model_dump(mode="json")

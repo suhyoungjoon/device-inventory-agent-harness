@@ -1,7 +1,8 @@
 """LLM 호출 래퍼. 모델·effort·재시도·캐시·토큰 집계를 한 곳에서 관리한다.
 
 코어의 다른 모듈은 LLMClient 프로토콜만 쓰고, 실제 API 호출은 AnthropicClient와
-AzureOpenAIClient(core/llm/azure_openai.py, Anthropic 형식 ↔ OpenAI 형식 변환)만 한다.
+AzureOpenAIClient(core/llm/azure_openai.py, Anthropic 형식 ↔ OpenAI 형식 변환),
+LocalOpenAIClient(core/llm/local_openai.py, 내가 띄운 OpenAI 호환 서버)만 한다.
 어느 쪽을 쓸지는 설정의 provider로 고르고, make_client가 만든다.
 """
 
@@ -44,9 +45,9 @@ def api_key_from_env() -> str | None:
 
 ROLE_KEYS = ("model", "thinking", "effort", "max_tokens")
 # 제공사 → 설정 섹션. anthropic은 최상위 값을 그대로 쓴다
-PROVIDER_SECTIONS = {"anthropic": None, "azure_openai": "azure"}
+PROVIDER_SECTIONS = {"anthropic": None, "azure_openai": "azure", "local_openai": "local_llm"}
 # 제공사 섹션이 최상위 값을 덮는 키 (역할별 모델과 단가는 제공사마다 다르다)
-PROVIDER_KEYS = (*ROLE_KEYS, "roles", "pricing_per_mtok", "cache_multipliers", "pricing_estimated")
+PROVIDER_KEYS = (*ROLE_KEYS, "roles", "pricing_per_mtok", "cache_multipliers", "pricing_estimated", "free")
 
 
 def load_config(path: Path = CONFIG_PATH, role: str | None = None, env_path: str | Path | None = None) -> dict:
@@ -119,7 +120,8 @@ class Usage:
     def cost_usd(self, model: str, config: dict) -> float | None:
         price = config.get("pricing_per_mtok", {}).get(model)
         if price is None:
-            return None
+            # 내가 띄운 서버(local_llm.free)는 호출 요금이 없다. 그 밖에는 단가 미확인(None)
+            return 0.0 if config.get("free") else None
         mult = config.get("cache_multipliers", {"write": 1.25, "read": 0.1})
         t = self.tokens
         cache_read = price.get("cache_read", price["input"] * mult["read"])   # 모델별 캐시 읽기 단가가 있으면 그것
@@ -159,10 +161,15 @@ def deployment_for(model: str, config: dict) -> str:
 def make_client(config: dict | None = None, **kwargs: Any) -> "LLMClient":
     """설정의 provider에 맞는 클라이언트. kwargs는 클라이언트 생성자로 넘긴다 (cache, api, env_path)."""
     config = config or load_config(env_path=kwargs.get("env_path"))
-    if config.get("provider", "anthropic") == "azure_openai":
+    provider = config.get("provider", "anthropic")
+    if provider == "azure_openai":
         from core.llm.azure_openai import AzureOpenAIClient
 
         return AzureOpenAIClient(config, **kwargs)
+    if provider == "local_openai":
+        from core.llm.local_openai import LocalOpenAIClient
+
+        return LocalOpenAIClient(config, **kwargs)
     return AnthropicClient(config, **kwargs)
 
 
