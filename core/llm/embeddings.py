@@ -4,13 +4,15 @@
 검색은 키워드(BM25)만으로 동작한다. Azure는 LLM 설정의 azure 섹션(endpoint·api_version·키)을 같이 쓴다.
 """
 
+import importlib.util
 import os
 from pathlib import Path
 from typing import Any, Protocol
 
 from core.llm.client import CONFIG_PATH, load_config, load_dotenv
 
-EMBEDDING_PROVIDERS = ("auto", "azure_openai", "none")
+EMBEDDING_PROVIDERS = ("auto", "azure_openai", "local", "none")
+DEFAULT_LOCAL_MODEL = "BAAI/bge-m3"   # 다국어(한국어 포함), 질문·문서 접두어가 필요 없다
 
 
 class Embedder(Protocol):
@@ -20,17 +22,26 @@ class Embedder(Protocol):
 
 
 def load_embedding_config(path: Path = CONFIG_PATH, env_path: str | Path | None = None) -> dict:
-    """embedding 섹션 + 정해진 제공사(provider: azure_openai | none). LLM 설정의 azure 섹션도 같이 담는다.
-    env_path: 먼저 읽을 .env (load_config가 읽는다). .env의 EMBEDDING_PROVIDER·LLM_PROVIDER도 첫 호출부터 반영된다."""
+    """embedding 섹션 + 정해진 제공사(provider: azure_openai | local | none). LLM 설정의 azure 섹션도 같이 담는다.
+    env_path: 먼저 읽을 .env (load_config가 읽는다). .env의 EMBEDDING_PROVIDER·LLM_PROVIDER도 첫 호출부터 반영된다.
+
+    local은 모델 이름을 local_model에서 읽는다 (model은 azure_openai용이라 뜻이 다르다).
+    auto: LLM 제공사가 azure_openai면 azure_openai, 아니면 sentence-transformers가 깔려 있을 때 local,
+    없으면 none(키워드 검색만). 설치 여부로 갈리므로 고정하려면 provider를 직접 적는다."""
     llm = load_config(path, env_path=env_path)
-    cfg = {"provider": "auto", "model": "text-embedding-3-small", "deployment": None, "batch_size": 64,
-           **(llm.get("embedding") or {})}
+    cfg = {"provider": "auto", "model": "text-embedding-3-small", "local_model": DEFAULT_LOCAL_MODEL,
+           "deployment": None, "batch_size": 64, **(llm.get("embedding") or {})}
     cfg["provider"] = os.environ.get("EMBEDDING_PROVIDER") or cfg["provider"]
     cfg["model"] = os.environ.get("EMBEDDING_MODEL") or cfg["model"]
     if cfg["provider"] not in EMBEDDING_PROVIDERS:
         raise ValueError(f"알 수 없는 임베딩 제공사: {cfg['provider']} (가능: {', '.join(EMBEDDING_PROVIDERS)})")
     if cfg["provider"] == "auto":
-        cfg["provider"] = "azure_openai" if llm.get("provider") == "azure_openai" else "none"
+        if llm.get("provider") == "azure_openai":
+            cfg["provider"] = "azure_openai"
+        else:   # 로컬 모델이 깔려 있으면 벡터 검색, 아니면 키워드 검색만
+            cfg["provider"] = "local" if importlib.util.find_spec("sentence_transformers") else "none"
+    if cfg["provider"] == "local" and not os.environ.get("EMBEDDING_MODEL"):
+        cfg["model"] = cfg["local_model"] or DEFAULT_LOCAL_MODEL
     cfg["azure"] = llm.get("azure") or {}
     return cfg
 
@@ -64,9 +75,37 @@ class AzureEmbedder:
         return out
 
 
+class LocalEmbedder:
+    """로컬 임베딩 모델 (sentence-transformers). API 키도 네트워크 호출도 없다.
+
+    모델 가중치는 처음 한 번만 내려받아 ~/.cache/huggingface에 둔다. api는 테스트에서 가짜를 넣는다 (encode).
+    색인은 (조각, 모델 이름)으로 저장되므로 모델을 바꿔도 기존 벡터와 섞이지 않는다.
+    """
+
+    def __init__(self, config: dict, api: Any = None, env_path: str | Path | None = None):
+        self.config = config
+        self.model = config["model"]
+        if api is None:
+            try:
+                from sentence_transformers import SentenceTransformer  # 실제 호출 때만 필요 (선택 설치)
+            except ImportError as exc:
+                raise RuntimeError('sentence-transformers 패키지가 없음: pip install -e ".[embeddings]" '
+                                   "(임베딩 없이 키워드 검색만 쓰려면 EMBEDDING_PROVIDER=none)") from exc
+
+            api = SentenceTransformer(self.model)
+        self.api = api
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        size = int(self.config.get("batch_size") or 64)
+        vectors = self.api.encode(list(texts), batch_size=size, normalize_embeddings=True)
+        return [[float(x) for x in vector] for vector in vectors]
+
+
 def make_embedder(config: dict | None = None, **kwargs: Any) -> Embedder | None:
     """설정의 제공사에 맞는 임베딩 클라이언트. none이면 None (키워드 검색만)."""
     config = config or load_embedding_config(env_path=kwargs.get("env_path"))
     if config["provider"] == "azure_openai":
         return AzureEmbedder(config, **kwargs)
+    if config["provider"] == "local":
+        return LocalEmbedder(config, **kwargs)
     return None
