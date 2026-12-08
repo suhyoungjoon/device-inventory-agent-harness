@@ -158,3 +158,16 @@ def test_local_embedder(monkeypatch):
 
     monkeypatch.setenv("EMBEDDING_MODEL", "jhgan/ko-sroberta-multitask")        # 환경변수가 우선
     assert load_embedding_config()["model"] == "jhgan/ko-sroberta-multitask"
+
+
+def test_offline_embedding_provider(monkeypatch):
+    """로컬 제공사는 키·네트워크가 필요 없다 → 가짜 AI 리허설에서도 벡터 검색을 켤 수 있다."""
+    from core.llm.embeddings import is_offline_provider
+
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "local")
+    assert is_offline_provider() is True
+    assert is_offline_provider({"provider": "local"}) is True
+    for provider in ("azure_openai", "none"):                 # 외부 호출이거나 벡터가 없다
+        monkeypatch.setenv("EMBEDDING_PROVIDER", provider)
+        assert is_offline_provider() is False

@@ -12,6 +12,7 @@ from typing import Any, Protocol
 from core.llm.client import CONFIG_PATH, load_config, load_dotenv
 
 EMBEDDING_PROVIDERS = ("auto", "azure_openai", "local", "none")
+OFFLINE_PROVIDERS = ("local",)   # 키도 네트워크도 필요 없는 제공사 (이 컴퓨터에서 돈다)
 DEFAULT_LOCAL_MODEL = "BAAI/bge-m3"   # 다국어(한국어 포함), 질문·문서 접두어가 필요 없다
 
 
@@ -44,6 +45,16 @@ def load_embedding_config(path: Path = CONFIG_PATH, env_path: str | Path | None 
         cfg["model"] = cfg["local_model"] or DEFAULT_LOCAL_MODEL
     cfg["azure"] = llm.get("azure") or {}
     return cfg
+
+
+def is_offline_provider(config: dict | None = None) -> bool:
+    """임베딩이 이 컴퓨터에서만 도는가 (키·네트워크 없음).
+
+    가짜 AI(리허설)에서도 벡터 검색을 켤지 판단하는 데 쓴다. 외부 제공사(azure_openai)는
+    실제 AI일 때만 부르고, 로컬 모델은 비용도 네트워크도 없으므로 리허설에서도 그대로 쓴다.
+    """
+    cfg = config or load_embedding_config()
+    return cfg.get("provider") in OFFLINE_PROVIDERS
 
 
 class AzureEmbedder:

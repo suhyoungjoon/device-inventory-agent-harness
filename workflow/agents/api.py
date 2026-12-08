@@ -123,11 +123,13 @@ class AgentRuns:
         ctx.data.update(use_cases=req.use_knowledge and req.use_cases, use_memory=req.use_memory,
                         record_cases=not self.demo)
         if self.retrieval_path is not None and req.use_knowledge:
-            from core.llm.embeddings import make_embedder
+            from core.llm.embeddings import is_offline_provider, make_embedder
             from core.retrieval import open_index
 
-            # 가짜 AI(리허설)는 임베딩도 부르지 않는다 (키워드 검색만, 네트워크 없음)
-            ctx.data["index"] = open_index(self.retrieval_path, make_embedder if kind == "claude" else None)
+            # 가짜 AI(리허설)는 외부 임베딩을 부르지 않는다 (키워드 검색만, 키·네트워크 없음).
+            # 로컬 임베딩은 이 컴퓨터에서 돌아 비용도 네트워크도 없으므로 리허설에서도 벡터 검색을 쓴다.
+            vectors = kind == "claude" or is_offline_provider()
+            ctx.data["index"] = open_index(self.retrieval_path, make_embedder if vectors else None)
         if kind == "fake":
             try:
                 ctx.make_llm = _fake_llm_factory(ctx)
